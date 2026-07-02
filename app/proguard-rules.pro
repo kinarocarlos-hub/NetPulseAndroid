@@ -1,0 +1,7 @@
+-keep class spark.** { *; }
+-keep class com.google.gson.** { *; }
+-keep class com.onesmus.netpulse.** { *; }
+-dontwarn org.slf4j.**
+-dontwarn javax.servlet.**
+-dontwarn javax.naming.ldap.LdapName
+-dontwarn javax.naming.ldap.Rdn

@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>NetPulse — Packet Analyzer</title>
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#00b2a9" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script>
+        tailwind.config = { darkMode: 'class', theme: { extend: { fontFamily: { sans: ['Inter','sans-serif'], mono: ['JetBrains Mono','monospace'] }, colors: { proton: { 50: '#f0fdfd', 100: '#ccfffe', 200: '#99fffd', 300: '#66fff9', 400: '#33fff6', 500: '#00b2a9', 600: '#00968f', 700: '#007a76' } } } } }
+    </script>
+    <style>
+        body { background: #0a1118; margin: 0; padding: 0; overflow: hidden; }
+        .glass { background: rgba(24,39,54,0.85); backdrop-filter: blur(12px); border: 1px solid rgba(0,178,169,0.15); }
+        .proton-gradient { background: linear-gradient(135deg, #00b2a9, #00968f); }
+        .cyber-grid { background: radial-gradient(circle at 10% 20%, rgba(0,178,169,0.03) 0%, transparent 20%); }
+        .pulse-slow { animation: pulse 3s infinite; }
+        @keyframes pulse { 0%,100%{opacity:0.6;transform:scale(1)} 50%{opacity:1;transform:scale(1.05)} }
+        .float { animation: float 6s ease-in-out infinite; }
+        @keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-20px)} }
+        .slide-up { animation: slideUp 0.8s cubic-bezier(0.25,0.46,0.45,0.94) both; }
+        @keyframes slideUp { from { opacity:0; transform:translateY(50px); } to { opacity:1; transform:translateY(0); } }
+        .rotate-in { animation: rotateIn 1s ease-out both; }
+        @keyframes rotateIn { from { opacity:0; transform:rotate(-180deg) scale(0.5); } to { opacity:1; transform:rotate(0) scale(1); } }
+        .wireshark-table { font-family: 'JetBrains Mono', monospace; font-size: 11px; }
+        .wireshark-header { background: #142230; color: #60a5fa; font-weight: 600; }
+        .wireshark-row { border-bottom: 1px solid #1e293b; }
+        .wireshark-row:hover { background: rgba(0,178,169,0.08); }
+        .proto-TCP { color: #60a5fa; }
+        .proto-UDP { color: #a78bfa; }
+        .proto-HTTP { color: #34d399; }
+        .proto-HTTPS { color: #60a5fa; }
+        .proto-DNS { color: #f87171; }
+        .tab-panel { display: none; }
+        .tab-panel.active { display: block; }
+        .input-glow { box-shadow: 0 0 0 1px rgba(0,178,169,0.3); }
+        .input-glow:focus { box-shadow: 0 0 0 2px rgba(0,178,169,0.5); }
+    </style>
+</head>
+<body class="text-slate-200 font-sans min-h-screen flex flex-col">
+    <!-- Splash Screen -->
+    <div id="splashScreen" class="fixed inset-0 z-50 flex items-center justify-center bg-gradient-to-br from-cyan-900 via-slate-900 to-cyan-950 cyber-grid">
+        <div class="text-center">
+            <div class="w-24 h-24 mx-auto mb-6 rounded-3xl proton-gradient flex items-center justify-center rotate-in shadow-2xl shadow-cyan-500/30">
+                <i class="fa-solid fa-tower-broadcast text-white text-4xl"></i>
+            </div>
+            <h1 class="text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-teal-400 mb-2">NetPulse</h1>
+            <p class="text-slate-400 text-sm mb-8">Network Packet Analyzer</p>
+            <div class="w-12 h-12 mx-auto border-2 border-cyan-500 border-t-transparent rounded-full animate-spin"></div>
+        </div>
+    </div>
+
+    <!-- Login Modal -->
+    <div id="loginModal" class="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4 hidden">
+        <div class="glass rounded-3xl p-6 w-full max-w-sm slide-up">
+            <div class="text-center mb-6">
+                <div class="w-16 h-16 mx-auto mb-3 rounded-2xl proton-gradient flex items-center justify-center">
+                    <i class="fa-solid fa-lock text-white text-2xl"></i>
+                </div>
+                <h2 class="text-xl font-bold text-white">Welcome Back</h2>
+                <p class="text-xs text-slate-400 mt-1">Access your packet capture dashboard</p>
+            </div>
+            <form id="loginForm" class="space-y-4">
+                <div>
+                    <label class="text-xs text-slate-400 block mb-1">Email</label>
+                    <input type="email" id="emailInput" required placeholder="you@example.com"
+                        class="w-full glass rounded-xl px-4 py-3 text-sm text-white outline-none input-glow" />
+                </div>
+                <div>
+                    <label class="text-xs text-slate-400 block mb-1">Password</label>
+                    <input type="password" id="passwordInput" required placeholder="••••••••"
+                        class="w-full glass rounded-xl px-4 py-3 text-sm text-white outline-none input-glow" />
+                </div>
+                <div class="flex items-center justify-between text-xs">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" id="rememberMe" class="w-4 h-4 rounded bg-slate-700 border-slate-600">
+                        <span class="text-slate-300">Remember me</span>
+                    </label>
+                    <a href="/sign-in" class="text-cyan-400 font-semibold">Forgot?</a>
+                </div>
+                <div id="legalAcceptance" class="hidden text-xs">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" id="legalCheckbox" required>
+                        <span class="text-slate-300">I agree to Terms of Service</span>
+                    </label>
+                </div>
+                <button type="submit" class="w-full bg-cyan-600 hover:bg-cyan-500 text-white py-3 rounded-xl font-semibold transition-all active:scale-95 flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-right-to-bracket"></i> Sign In
+                </button>
+                <div class="text-center">
+                    <span class="text-slate-500 text-xs">New user? </span>
+                    <a href="#" onclick="toggleSignup()" class="text-cyan-400 font-semibold text-xs">Create Account</a>
+                </div>
+                <!-- Signup Fields (hidden) -->
+                <div id="signupFields" class="hidden space-y-4 pt-2 border-t border-slate-700">
+                    <div>
+                        <label class="text-xs text-slate-400 block mb-1">New Password</label>
+                        <input type="password" id="newPasswordInput" placeholder="Create password"
+                            class="w-full glass rounded-xl px-4 py-3 text-sm text-white outline-none input-glow" />
+                    </div>
+                    <div>
+                        <label class="text-xs text-slate-400 block mb-1">Confirm Password</label>
+                        <input type="password" id="confirmPasswordInput" placeholder="Confirm password"
+                            class="w-full glass rounded-xl px-4 py-3 text-sm text-white outline-none input-glow" />
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- VPN Connection Banner -->
+    <div id="vpnBanner" class="vpn-connected px-4 py-2 flex items-center justify-between text-white text-sm">
+        <div class="flex items-center gap-2">
+            <div class="w-2 h-2 rounded-full bg-white pulse-slow"></div>
+            <span>VPN Active • Secure Tunnel</span>
+        </div>
+        <span id="vpnVersion" class="font-mono">v1.2</span>
+    </div>
+
+    <div id="mainApp" class="hidden relative z-10 max-w-screen-xl mx-auto px-3 pt-3 pb-20 flex-1 flex flex-col w-full">
+        <!-- Header -->
+        <header class="glass rounded-2xl px-4 py-3 mb-3">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl proton-gradient flex items-center justify-center float">
+                        <i class="fa-solid fa-tower-broadcast text-white text-sm"></i>
+                    </div>
+                    <div>
+                        <h1 class="text-base font-bold text-white">NetPulse</h1>
+                        <p class="text-xs text-slate-400">Packet Analyzer</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    <!-- Org Switcher -->
+                    <button onclick="toggleOrgSwitcher()" class="glass rounded-lg px-3 py-1.5 text-xs text-cyan-400 flex items-center gap-1">
+                        <i class="fa-solid fa-building"></i>
+                        <span id="currentOrg">Personal</span>
+                        <i class="fa-solid fa-chevron-down text-[10px]"></i>
+                    </button>
+                    <span id="statusDot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                    <span id="statusText" class="text-xs font-semibold text-emerald-400">Ready</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Org Switcher Dropdown -->
+        <div id="orgSwitcher" class="hidden absolute top-20 right-4 z-40 glass rounded-xl p-3 w-64 shadow-xl">
+            <div class="text-xs font-semibold text-slate-400 mb-2 uppercase">Your Organizations</div>
+            <div id="orgList" class="space-y-1 mb-3">
+                <div onclick="switchOrg(null)" class="flex items-center gap-2 p-2 rounded-lg hover:bg-slate-800 cursor-pointer">
+                    <i class="fa-solid fa-user text-cyan-400"></i>
+                    <span>Personal Account</span>
+                </div>
+            </div>
+            <div class="border-t border-slate-700 pt-2">
+                <button onclick="createOrgPrompt()" class="w-full text-left p-2 rounded-lg hover:bg-slate-800 text-xs">
+                    <i class="fa-solid fa-plus mr-2"></i>Create Organization
+                </button>
+            </div>
+        </div>
+
+        <!-- Stats Bar -->
+        <div class="grid grid-cols-4 gap-2 mb-3">
+            <div class="glass rounded-xl p-2 text-center">
+                <div class="text-xs text-slate-400">Total</div>
+                <div id="totalPackets" class="text-sm font-bold text-white">0</div>
+            </div>
+            <div class="glass rounded-xl p-2 text-center">
+                <div class="text-xs text-cyan-400">TCP</div>
+                <div id="tcpPackets" class="text-sm font-bold text-cyan-400">0</div>
+            </div>
+            <div class="glass rounded-xl p-2 text-center">
+                <div class="text-xs text-violet-400">UDP</div>
+                <div id="udpPackets" class="text-sm font-bold text-violet-400">0</div>
+            </div>
+            <div class="glass rounded-xl p-2 text-center">
+                <div class="text-xs text-slate-400">Rate</div>
+                <div id="packetRate" class="text-sm font-bold text-white">0/s</div>
+            </div>
+        </div>
+
+        <!-- Tab Bar -->
+        <div class="flex border-b border-slate-700/50 mb-2">
+            <button onclick="switchTab('packets')" id="tab-packets" class="tab-btn flex-1 py-2 text-xs font-semibold text-cyan-400 border-b-2 border-cyan-400">Packets</button>
+            <button onclick="switchTab('details')" id="tab-details" class="tab-btn flex-1 py-2 text-xs font-semibold text-slate-500 border-b-2 border-transparent">Details</button>
+            <button onclick="switchTab('stats')" id="tab-stats" class="tab-btn flex-1 py-2 text-xs font-semibold text-slate-500 border-b-2 border-transparent">Stats</button>
+            <button onclick="switchTab('vpn')" id="tab-vpn" class="tab-btn flex-1 py-2 text-xs font-semibold text-slate-500 border-b-2 border-transparent">VPN</button>
+        </div>
+
+        <!-- Tab Panels -->
+        <div class="flex-1 overflow-hidden">
+            <!-- Packets Tab (Wireshark-style) -->
+            <div id="panel-packets" class="tab-panel active flex flex-col h-full">
+                <div class="flex-1 overflow-y-auto scrollbar">
+                    <table class="wireshark-table w-full">
+                        <thead class="wireshark-header sticky top-0">
+                            <tr>
+                                <th class="px-2 py-1 text-left w-12">#</th>
+                                <th class="px-2 py-1 text-left w-16">Time</th>
+                                <th class="px-2 py-1 text-left w-12">Protocol</th>
+                                <th class="px-2 py-1 text-left w-24">Source</th>
+                                <th class="px-2 py-1 text-left w-24">Destination</th>
+                                <th class="px-2 py-1 text-left w-12">Size</th>
+                                <th class="px-2 py-1 text-left">Info</th>
+                            </tr>
+                        </thead>
+                        <tbody id="packetTableBody">
+                            <tr><td colspan="7" class="text-center py-8 text-slate-500">Waiting for packets...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Details Tab -->
+            <div id="panel-details" class="tab-panel glass rounded-xl p-3 h-full overflow-y-auto scrollbar">
+                <pre id="packetDetails" class="text-xs text-slate-300">Select a packet to view details</pre>
+            </div>
+
+            <!-- Stats Tab -->
+            <div id="panel-stats" class="tab-panel glass rounded-xl p-3 h-full">
+                <canvas id="protoChart" class="h-48 w-full"></canvas>
+                <div id="topTalkers" class="mt-3 space-y-1 text-xs"></div>
+            </div>
+
+            <!-- VPN Tab -->
+            <div id="panel-vpn" class="tab-panel glass rounded-xl p-4 space-y-4">
+                <div class="text-center">
+                    <div class="w-20 h-20 mx-auto rounded-full proton-gradient flex items-center justify-center mb-3 float">
+                        <i class="fa-solid fa-lock text-white text-3xl"></i>
+                    </div>
+                    <p class="font-bold text-white text-lg">NetPulse VPN</p>
+                    <p class="text-xs text-slate-400 mt-1">Secure packet capture tunnel</p>
+                </div>
+                <div class="space-y-3">
+                    <div class="flex justify-between py-2 border-b border-slate-700">
+                        <span class="text-slate-400">Status</span>
+                        <span id="vpnState" class="font-semibold text-cyan-400">Disconnected</span>
+                    </div>
+                    <div class="flex justify-between py-2 border-b border-slate-700">
+                        <span class="text-slate-400">Server</span>
+                        <span class="font-mono text-slate-300">127.0.0.1:8080</span>
+                    </div>
+                    <div class="flex justify-between py-2 border-b border-slate-700">
+                        <span class="text-slate-400">Protocol</span>
+                        <span class="text-slate-300">WireGuard</span>
+                    </div>
+                    <div class="flex justify-between py-2 border-b border-slate-700">
+                        <span class="text-slate-400">Location</span>
+                        <span class="text-slate-300">Local</span>
+                    </div>
+                </div>
+                <button onclick="toggleVpn()" id="vpnToggleBtn" class="w-full bg-cyan-600 hover:bg-cyan-500 text-white py-3 rounded-xl font-semibold transition-all active:scale-95 flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-play"></i> Connect VPN
+                </button>
+                <div class="border-t border-slate-700 pt-3 mt-3">
+                    <p class="text-xs font-semibold text-slate-400 mb-2">Organization Controls</p>
+                    <button onclick="inviteMemberPrompt()" class="w-full bg-slate-700 hover:bg-slate-600 text-white py-2 rounded-lg text-xs flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-user-plus"></i> Invite Member
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    const particles = [];
+    let isSignup = false;
+
+    // Particle animation
+    function initParticles() {
+        const container = document.createElement('div');
+        container.className = 'fixed inset-0 pointer-events-none z-0';
+        document.body.appendChild(container);
+        for (let i = 0; i < 30; i++) {
+            const p = document.createElement('div');
+            p.className = 'absolute w-1 h-1 bg-cyan-500/20 rounded-full';
+            p.style.left = Math.random() * 100 + '%';
+            p.style.top = Math.random() * 100 + '%';
+            p.style.animation = `float ${3 + Math.random() * 4}s ease-in-out infinite`;
+            container.appendChild(p);
+        }
+    }
+
+    // Splash -> Login transition
+    setTimeout(() => {
+        document.getElementById('splashScreen').style.opacity = '0';
+        document.getElementById('splashScreen').style.transition = 'opacity 0.5s';
+        setTimeout(() => {
+            document.getElementById('splashScreen').classList.add('hidden');
+            document.getElementById('loginModal').classList.remove('hidden');
+        }, 500);
+    }, 2000);
+
+function toggleSignup() {
+        isSignup = !isSignup;
+        document.getElementById('signupFields').classList.toggle('hidden', !isSignup);
+        document.getElementById('legalAcceptance').classList.toggle('hidden', !isSignup);
+        document.querySelector('#loginForm button[type="submit"]').innerHTML = isSignup
+            ? '<i class="fa-solid fa-user-plus"></i> Create Account'
+            : '<i class="fa-solid fa-right-to-bracket"></i> Sign In';
+    }
+
+    function showForgotPassword() {
+        alert('Password reset sent to your email');
+    }
+
+    async function createOrgPrompt() {
+        const name = prompt('Organization name:');
+        if (!name) return;
+        const creds = localStorage.getItem('netpulse-auth');
+        if (!creds) return;
+        const userId = atob(creds).split(':')[0];
+        const res = await fetch(`/api/org/create?name=${encodeURIComponent(name)}&userId=${encodeURIComponent(userId)}`, { method: 'POST' });
+        const data = await res.json();
+        if (data.id) {
+            document.getElementById('currentOrg').textContent = name;
+        }
+    }
+
+    function toggleOrgSwitcher() {
+        const sw = document.getElementById('orgSwitcher');
+        sw.classList.toggle('hidden');
+        loadOrgs();
+    }
+
+    async function loadOrgs() {
+        const creds = localStorage.getItem('netpulse-auth');
+        if (!creds) return;
+        const userId = atob(creds).split(':')[0];
+        const res = await fetch(`/api/org/list?userId=${encodeURIComponent(userId)}`);
+        const orgs = await res.json();
+        const list = document.getElementById('orgList');
+        const existing = list.querySelectorAll('.org-item');
+        existing.forEach(e => e.remove());
+        orgs.forEach(org => {
+            const div = document.createElement('div');
+            div.className = 'org-item flex items-center gap-2 p-2 rounded-lg hover:bg-slate-800 cursor-pointer';
+            div.onclick = () => switchOrg(org.id, org.name);
+            div.innerHTML = `<i class="fa-solid fa-building text-purple-400"></i><span>${org.name}</span><span class="text-[10px] text-slate-500 ml-auto">${org.role}</span>`;
+            list.appendChild(div);
+        });
+    }
+
+    async function switchOrg(orgId, name) {
+        document.getElementById('currentOrg').textContent = name || 'Personal';
+        document.getElementById('orgSwitcher').classList.add('hidden');
+    }
+
+    async function inviteMemberPrompt() {
+        const email = prompt('Invite member email:');
+        if (!email) return;
+        const role = confirm('Make admin? OK=Admin, Cancel=Member') ? 'ADMIN' : 'MEMBER';
+        const orgId = prompt('Organization ID (leave blank for current):') || '';
+        const res = await fetch(`/api/org/${orgId}/invite?email=${encodeURIComponent(email)}&role=${role}`, { method: 'POST' });
+        const data = await res.json();
+        alert(data.status || 'Error');
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = document.getElementById('emailInput').value;
+        const password = document.getElementById('passwordInput').value;
+
+        let endpoint = '/api/auth/login';
+        let body = { email, password };
+
+        if (isSignup) {
+            endpoint = '/api/auth/register';
+            body = { email, password, username: email.split('@')[0], firstName: '', lastName: '' };
+            const newPwd = document.getElementById('newPasswordInput').value;
+            const confirmPwd = document.getElementById('confirmPasswordInput').value;
+            if (newPwd !== confirmPwd || !newPwd) return alert('Passwords do not match');
+            body.password = newPwd;
+            body.legalAccepted = document.getElementById('legalCheckbox')?.checked || false;
+        }
+
+        try {
+            const res = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            const data = await res.json();
+            if (res.ok && data.authenticated) {
+                localStorage.setItem('netpulse-auth', btoa(email + ':' + (isSignup ? body.password : password)));
+                localStorage.setItem('netpulse-user-id', data.userId || '');
+                document.getElementById('loginModal').classList.add('hidden');
+                document.getElementById('mainApp').classList.remove('hidden');
+            } else if (data.mfa_required) {
+                window.location.href = '/mfa-verify.html';
+            } else {
+                alert(data.error || 'Authentication failed');
+            }
+        } catch (err) {
+            alert('Connection error');
+        }
+    });
+
+    // Restore session
+    window.addEventListener('load', () => {
+        const saved = localStorage.getItem('netpulse-auth');
+        if (saved) {
+            setTimeout(() => {
+                document.getElementById('splashScreen').classList.add('hidden');
+                document.getElementById('loginModal').classList.add('hidden');
+                document.getElementById('mainApp').classList.remove('hidden');
+            }, 500);
+        }
+    });
+
+    let selectedPacketId = null;
+    const packetsData = [];
+
+    function switchTab(name) {
+        ['packets','details','stats','vpn'].forEach(t => {
+            document.getElementById(`panel-${t}`).classList.toggle('active', t === name);
+            const btn = document.getElementById(`tab-${t}`);
+            btn.classList.toggle('text-cyan-400', t === name);
+            btn.classList.toggle('border-cyan-400', t === name);
+            btn.classList.toggle('text-slate-500', t !== name);
+            btn.classList.toggle('border-transparent', t !== name);
+        });
+    }
+
+    const protoChart = new Chart(document.getElementById('protoChart'), {
+        type: 'doughnut',
+        data: { labels: ['TCP','UDP','Other'], datasets: [{ data: [0,0,0], backgroundColor: ['#06b6d4','#8b5cf6','#334155'] }] },
+        options: { cutout:'70%', plugins:{ legend:{ labels:{ color:'#94a3b8', font:{size:10} } } } }
+    });
+
+    async function updatePackets() {
+        try {
+            const d = await fetch('/api/packets?limit=200').then(r => r.json());
+            packetsData.push(...d.packets);
+            renderPackets();
+        } catch(e) { console.error(e); }
+    }
+
+    function renderPackets() {
+        const tbody = document.getElementById('packetTableBody');
+        if (!packetsData.length) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center py-8 text-slate-500">Waiting for packets...</td></tr>';
+            return;
+        }
+        tbody.innerHTML = packetsData.slice(-100).reverse().map((p, i) => `
+            <tr class="wireshark-row cursor-pointer" onclick="selectPacket(${packetsData.length - 100 + i})">
+                <td class="px-2 py-1">${packetsData.length - 100 + i + 1}</td>
+                <td class="px-2 py-1 font-mono text-slate-400">${p.timestamp || '--:--:--'}</td>
+                <td class="px-2 py-1 proto-${p.protocol || 'OTHER'}">${p.protocol || 'OTHER'}</td>
+                <td class="px-2 py-1 font-mono text-slate-300 truncate">${p.sourceIp || '0.0.0.0'}:${p.sourcePort || 0}</td>
+                <td class="px-2 py-1 font-mono text-slate-300 truncate">${p.destIp || '0.0.0.0'}:${p.destPort || 0}</td>
+                <td class="px-2 py-1 text-violet-400">${p.bytes || 0}B</td>
+                <td class="px-2 py-1 text-slate-400 truncate">${p.info || ''}</td>
+            </tr>`).join('');
+    }
+
+    function selectPacket(idx) {
+        selectedPacketId = idx;
+        showPacketDetails(packetsData[idx]);
+    }
+
+    function showPacketDetails(p) {
+        document.getElementById('packetDetails').textContent = 
+            `No: ${p.packetId || 'N/A'}\nTime: ${p.timestamp}\nProtocol: ${p.protocol}\nSource: ${p.sourceIp}:${p.sourcePort}\nDestination: ${p.destIp}:${p.destPort}\nSize: ${p.bytes} bytes\nInfo: ${p.info || 'N/A'}`;
+    }
+
+    async function updateStatistics() {
+        try {
+            const d = await fetch('/api/statistics').then(r => r.json());
+            document.getElementById('totalPackets').textContent = d.totalPackets.toLocaleString();
+            document.getElementById('tcpPackets').textContent = d.tcpPackets.toLocaleString();
+            document.getElementById('udpPackets').textContent = d.udpPackets.toLocaleString();
+            protoChart.data.datasets[0].data = [d.tcpPackets, d.udpPackets, d.otherPackets];
+            protoChart.update();
+            renderTopTalkers(d.topTalkers);
+        } catch(e) {}
+    }
+
+    function renderTopTalkers(talkers) {
+        const el = document.getElementById('topTalkers');
+        if (!talkers || !Object.keys(talkers).length) {
+            el.innerHTML = '<p class="text-slate-500">No data yet</p>';
+            return;
+        }
+        el.innerHTML = Object.entries(talkers).slice(0,5).map(([ip, count]) => 
+            `<div class="flex justify-between py-1"><span class="font-mono text-cyan-400">${ip}</span><span class="text-slate-300">${count} pkts</span></div>`
+        ).join('');
+    }
+
+    async function updateStatus() {
+        try {
+            const d = await fetch('/api/status').then(r => r.json());
+            document.getElementById('statusDot').className = d.capturing ? 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse' : 'w-2 h-2 rounded-full bg-red-500';
+            document.getElementById('statusText').textContent = d.capturing ? 'Capturing' : 'Stopped';
+            document.getElementById('statusText').className = d.capturing ? 'text-xs font-semibold text-emerald-400' : 'text-xs font-semibold text-red-400';
+            document.getElementById('vpnState').textContent = d.capturing ? 'Connected' : 'Disconnected';
+        } catch(e) {}
+    }
+
+    async function toggleVpn() {
+        const btn = document.getElementById('vpnToggleBtn');
+        const isRunning = document.getElementById('statusText').textContent === 'Capturing';
+        await fetch('/api/' + (isRunning ? 'stop' : 'start'), { method: 'POST' });
+        updateStatus();
+        btn.innerHTML = isRunning ? '<i class="fa-solid fa-play"></i> Connect VPN' : '<i class="fa-solid fa-stop"></i> Disconnect VPN';
+    }
+
+    setInterval(updateStatistics, 2000);
+    setInterval(updatePackets, 1000);
+    setInterval(updateStatus, 3000);
+    </script>
+</body>
+</html>

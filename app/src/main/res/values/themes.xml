@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.NetPulse" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#6366f1</item>
+        <item name="colorPrimaryVariant">#4f46e5</item>
+        <item name="colorOnPrimary">#ffffff</item>
+        <item name="colorSurface">#0f172a</item>
+        <item name="android:windowBackground">#0a0f1e</item>
+        <item name="android:statusBarColor">#0a0f1e</item>
+        <item name="android:navigationBarColor">#0a0f1e</item>
+    </style>
+</resources>
