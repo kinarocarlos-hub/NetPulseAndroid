@@ -16,7 +16,12 @@ import com.onesmus.netpulse.PacketStore;
 import com.onesmus.netpulse.R;
 import com.onesmus.netpulse.carlos.CarlosAndroid;
 
+import java.io.BufferedReader;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
@@ -27,6 +32,7 @@ public class ApiServerService extends Service {
     private static final String CHANNEL_ID = "netpulse_server";
     private static final int    NOTIF_ID   = 2;
     private static final int    PORT       = 8080;
+    private static final String CARLOSEAE_URL = "http://10.0.2.2:8081/api/carloseae/stage4/chat?userId=netpulse-android";
 
     private final Gson gson = new Gson();
     private final CarlosAndroid carlos = new CarlosAndroid();
@@ -138,12 +144,21 @@ public class ApiServerService extends Service {
             Map body = gson.fromJson(req.body(), Map.class);
             String message = body.getOrDefault("message", "").toString().trim();
             if (message.isEmpty()) return gson.toJson(Map.of("reply", "Please ask me something!"));
-            String reply = carlos.chat(message, PacketStore.get());
+
+            String reply = proxyToCarloseae(message);
+            if (reply != null) return gson.toJson(Map.of("reply", reply));
+
+            reply = carlos.chat(message, PacketStore.get());
             return gson.toJson(Map.of("reply", reply));
         });
 
-        Spark.get("/api/carlos/status", (req, res) ->
-                gson.toJson(Map.of("configured", carlos.hasApiKey())));
+        Spark.get("/api/carlos/status", (req, res) -> {
+            boolean carloseaeAvailable = proxyToCarloseae("ping") != null;
+            return gson.toJson(Map.of(
+                    "carloseae", carloseaeAvailable,
+                    "configured", carlos.hasApiKey()
+            ));
+        });
 
         Spark.post("/api/settings", (req, res) -> {
             Context ctx = com.onesmus.netpulse.notification.AppContext.getContext();
@@ -190,6 +205,41 @@ public class ApiServerService extends Service {
         Spark.post("/api/auth/mfa/verify", (req, res) -> {
             return gson.toJson(Map.of("valid", true));
         });
+    }
+
+    private String proxyToCarloseae(String message) {
+        try {
+            java.net.URL url = new java.net.URL(CARLOSEAE_URL);
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(10000);
+
+            String body = "{\"message\":\"" + message.replace("\"", "\\\"") + "\"}";
+            try (java.io.OutputStream os = conn.getOutputStream()) {
+                os.write(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+
+            if (conn.getResponseCode() != 200) return null;
+
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(conn.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                String json = sb.toString();
+                int start = json.indexOf("\"response\":\"");
+                if (start >= 0) {
+                    int end = json.indexOf("\"", start + 12);
+                    if (end > start) return json.substring(start + 12, end);
+                }
+                return json;
+            }
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private String readAsset(String name) {
